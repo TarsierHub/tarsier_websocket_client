@@ -149,7 +149,7 @@ class PusherOptions {
   ///
   /// The [level] parameter indicates the severity or category of the log.
   /// The optional [channel] and [message] provide additional context.
-  log(String level,
+  void log(String level,
       {String? channel, String? event, dynamic data, dynamic message, DebugType type = DebugType.info}) {
     if (enableLogging) {
       String tag = [

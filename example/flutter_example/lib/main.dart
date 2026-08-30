@@ -119,7 +119,7 @@ class _PusherClientScreenState extends State<PusherClientScreen> {
     final options = PusherOptions(
       key: _apiKeyController.text,
       host: _hostController.text,
-      wsPort: 6001,
+      wsPort: 3000,
       encrypted: false,
       cluster: _clusterController.text,
       auth: PusherAuthOptions(

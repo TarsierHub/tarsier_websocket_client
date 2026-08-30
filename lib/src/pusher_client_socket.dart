@@ -169,7 +169,7 @@ class PusherClient {
   }
 
   /// Handles the ping event from the Pusher server.
-  void _onPing(data) {
+  void _onPing(dynamic data) {
     options.log("PINGING", data: "$data");
     sendEvent("pusher:pong", data);
   }
