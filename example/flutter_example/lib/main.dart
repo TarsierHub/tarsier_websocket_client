@@ -80,10 +80,13 @@ class _PusherClientScreenState extends State<PusherClientScreen> {
 
     setState(() {
       _hostController.text = prefs.getString('pusher_host') ?? '192.168.10.121';
-      _apiKeyController.text = prefs.getString('pusher_api_key') ?? '182c58278217ab48deab';
+      _apiKeyController.text =
+          prefs.getString('pusher_api_key') ?? '182c58278217ab48deab';
       _clusterController.text = prefs.getString('pusher_cluster') ?? 'mt1';
-      _channelController.text = prefs.getString('pusher_channel') ?? 'message-channel';
-      _eventController.text = prefs.getString('pusher_event') ?? 'message-event';
+      _channelController.text =
+          prefs.getString('pusher_channel') ?? 'message-channel';
+      _eventController.text =
+          prefs.getString('pusher_event') ?? 'message-event';
       _dataController.text = prefs.getString('pusher_data') ?? 'test';
     });
   }
@@ -143,15 +146,17 @@ class _PusherClientScreenState extends State<PusherClientScreen> {
 
   void _setupPusherListeners() {
     _pusher?.onConnectionStateChange((state) {
-
+      if (!mounted) return;
       LogType type = LogType.info;
 
-      if (state.currentState == 'CONNECTED') {
+      if (state.currentState == 'CONNECTED' ||
+          state.currentState == 'RECONNECTED') {
         setState(() {
           _connectionStatus = ConnectionStatus.connected;
         });
         type = LogType.success;
-        _subscribeToChannel();
+        // Channels are re-subscribed automatically after a reconnection.
+        if (_channel == null) _subscribeToChannel();
       } else if (state.currentState == 'DISCONNECTED') {
         setState(() {
           _connectionStatus = ConnectionStatus.disconnected;
@@ -165,7 +170,7 @@ class _PusherClientScreenState extends State<PusherClientScreen> {
     });
 
     _pusher?.onConnectionError((error) {
-      _addLog('❌ Connection error: ${error?.message}', LogType.error);
+      _addLog('❌ Connection error: $error', LogType.error);
       setState(() {
         _connectionStatus = ConnectionStatus.error;
       });
@@ -192,8 +197,12 @@ class _PusherClientScreenState extends State<PusherClientScreen> {
       _addLog('✅ Subscribed to channel: $channelName', LogType.success);
     });
 
-    _channel?.bind(eventName, (event) {
-      _addLog('📩 Event received: ${event?.data}', LogType.event);
+    _channel?.onSubscriptionError((error) {
+      _addLog('❌ Subscription error: $error', LogType.error);
+    });
+
+    _channel?.bind(eventName, (data) {
+      _addLog('📩 Event received: $data', LogType.event);
     });
   }
 
@@ -208,15 +217,20 @@ class _PusherClientScreenState extends State<PusherClientScreen> {
 
     _addLog('🚀 Triggering event with data: $data', LogType.info);
 
-    _pusher?.sendEvent(eventName, data, channelName);
+    final channel = _pusher?.getChannel(channelName);
+    final sent = channel is PrivateChannel
+        ? channel.trigger(eventName, data)
+        : (_pusher?.sendEvent(eventName, data, channelName) ?? false);
+    if (!sent) _addLog('Event not sent', LogType.warning);
   }
 
   Future<void> _disconnectPusher() async {
-    if (_channel != null) {
-      _pusher?.unsubscribe(_channelController.text);
-    }
+    final pusher = _pusher;
+    if (pusher == null) return;
 
-    _pusher?.disconnect();
+    pusher.unsubscribeAll();
+    await pusher.disconnect();
+    if (!mounted) return;
 
     setState(() {
       _connectionStatus = ConnectionStatus.disconnected;
@@ -228,6 +242,7 @@ class _PusherClientScreenState extends State<PusherClientScreen> {
   }
 
   void _addLog(String message, LogType type) {
+    if (!mounted) return;
     setState(() {
       _logs.add(LogEntry(
         message: message,
@@ -237,6 +252,7 @@ class _PusherClientScreenState extends State<PusherClientScreen> {
 
       // Auto-scroll to bottom
       WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!_scrollController.hasClients) return;
         _scrollController.animateTo(
           _scrollController.position.maxScrollExtent,
           duration: const Duration(milliseconds: 300),
@@ -291,123 +307,152 @@ class _PusherClientScreenState extends State<PusherClientScreen> {
         padding: const EdgeInsets.all(16.0),
         child: Column(
           children: [
-            // Connection Settings Card
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(16.0),
-                child: Form(
-                  key: _connectionFormKey,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'Connection Settings',
-                        style: TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.bold,
+            // Settings scroll when the screen is too small.
+            Flexible(
+              flex: 3,
+              child: SingleChildScrollView(
+                child: Column(
+                  children: [
+                    // Connection Settings Card
+                    Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(16.0),
+                        child: Form(
+                          key: _connectionFormKey,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                'Connection Settings',
+                                style: TextStyle(
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                              const SizedBox(height: 16),
+                              _buildTextField(
+                                controller: _hostController,
+                                label: 'Host',
+                                validator: (value) => value?.isEmpty == true
+                                    ? 'Host is required'
+                                    : null,
+                              ),
+                              const SizedBox(height: 12),
+                              _buildTextField(
+                                controller: _apiKeyController,
+                                label: 'API Key',
+                                validator: (value) => value?.isEmpty == true
+                                    ? 'API Key is required'
+                                    : null,
+                              ),
+                              const SizedBox(height: 12),
+                              _buildTextField(
+                                controller: _clusterController,
+                                label: 'Cluster',
+                                validator: (value) => value?.isEmpty == true
+                                    ? 'Cluster is required'
+                                    : null,
+                              ),
+                              const SizedBox(height: 16),
+                              SizedBox(
+                                width: double.infinity,
+                                child: ElevatedButton.icon(
+                                  onPressed: _connectionStatus ==
+                                          ConnectionStatus.connected
+                                      ? _disconnectPusher
+                                      : _connectToPusher,
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: _connectionStatus ==
+                                            ConnectionStatus.connected
+                                        ? Colors.red
+                                        : Colors.green,
+                                    foregroundColor: Colors.white,
+                                  ),
+                                  icon: _connectionStatus ==
+                                          ConnectionStatus.connected
+                                      ? const Icon(Icons.link_off, size: 20)
+                                      : const Icon(Icons.link, size: 20),
+                                  label: Text(
+                                    _connectionStatus ==
+                                            ConnectionStatus.connected
+                                        ? 'Disconnect'
+                                        : 'Connect',
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
-                      const SizedBox(height: 16),
-                      _buildTextField(
-                        controller: _hostController,
-                        label: 'Host',
-                        validator: (value) => value?.isEmpty == true ? 'Host is required' : null,
-                      ),
-                      const SizedBox(height: 12),
-                      _buildTextField(
-                        controller: _apiKeyController,
-                        label: 'API Key',
-                        validator: (value) => value?.isEmpty == true ? 'API Key is required' : null,
-                      ),
-                      const SizedBox(height: 12),
-                      _buildTextField(
-                        controller: _clusterController,
-                        label: 'Cluster',
-                        validator: (value) => value?.isEmpty == true ? 'Cluster is required' : null,
-                      ),
-                      const SizedBox(height: 16),
-                      SizedBox(
-                        width: double.infinity,
-                        child: ElevatedButton.icon(
-                          onPressed:
-                              _connectionStatus == ConnectionStatus.connected ? _disconnectPusher : _connectToPusher,
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor:
-                                _connectionStatus == ConnectionStatus.connected ? Colors.red : Colors.green,
-                            foregroundColor: Colors.white,
-                          ),
-                          icon: _connectionStatus == ConnectionStatus.connected
-                              ? const Icon(Icons.link_off, size: 20)
-                              : const Icon(Icons.link, size: 20),
-                          label: Text(
-                            _connectionStatus == ConnectionStatus.connected ? 'Disconnect' : 'Connect',
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
+                    ),
 
-            const SizedBox(height: 16),
+                    const SizedBox(height: 16),
 
-            // Subscription Settings Card
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(16.0),
-                child: Form(
-                  key: _subscriptionFormKey,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'Subscription Settings',
-                        style: TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.bold,
+                    // Subscription Settings Card
+                    Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(16.0),
+                        child: Form(
+                          key: _subscriptionFormKey,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                'Subscription Settings',
+                                style: TextStyle(
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                              const SizedBox(height: 16),
+                              _buildTextField(
+                                controller: _channelController,
+                                label: 'Channel',
+                                validator: (value) => value?.isEmpty == true
+                                    ? 'Channel is required'
+                                    : null,
+                              ),
+                              const SizedBox(height: 12),
+                              _buildTextField(
+                                controller: _eventController,
+                                label: 'Event',
+                                validator: (value) => value?.isEmpty == true
+                                    ? 'Event is required'
+                                    : null,
+                              ),
+                              const SizedBox(height: 12),
+                              _buildTextField(
+                                controller: _dataController,
+                                label: 'Event Data',
+                                maxLines: 2,
+                              ),
+                              const SizedBox(height: 16),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: ElevatedButton.icon(
+                                      onPressed: _subscribeToChannel,
+                                      icon: const Icon(Icons.subscriptions,
+                                          size: 20),
+                                      label: const Text('Subscribe'),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: OutlinedButton.icon(
+                                      onPressed: _triggerEvent,
+                                      icon: const Icon(Icons.send, size: 20),
+                                      label: const Text('Trigger Event'),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
                         ),
                       ),
-                      const SizedBox(height: 16),
-                      _buildTextField(
-                        controller: _channelController,
-                        label: 'Channel',
-                        validator: (value) => value?.isEmpty == true ? 'Channel is required' : null,
-                      ),
-                      const SizedBox(height: 12),
-                      _buildTextField(
-                        controller: _eventController,
-                        label: 'Event',
-                        validator: (value) => value?.isEmpty == true ? 'Event is required' : null,
-                      ),
-                      const SizedBox(height: 12),
-                      _buildTextField(
-                        controller: _dataController,
-                        label: 'Event Data',
-                        maxLines: 2,
-                      ),
-                      const SizedBox(height: 16),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: ElevatedButton.icon(
-                              onPressed: _subscribeToChannel,
-                              icon: const Icon(Icons.subscriptions, size: 20),
-                              label: const Text('Subscribe'),
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: OutlinedButton.icon(
-                              onPressed: _triggerEvent,
-                              icon: const Icon(Icons.send, size: 20),
-                              label: const Text('Trigger Event'),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
               ),
             ),
@@ -416,6 +461,7 @@ class _PusherClientScreenState extends State<PusherClientScreen> {
 
             // Logs Section
             Expanded(
+              flex: 2,
               child: Card(
                 child: Column(
                   children: [

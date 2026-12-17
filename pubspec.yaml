@@ -1,25 +1,32 @@
 name: tarsier_websocket_client
-description: A Dart package for managing WebSocket connections and real-time event handling.
-version: 1.1.1
+description: >-
+  A Pusher-protocol WebSocket client for Dart and Flutter, on all platforms
+  including the web, with public, private, presence and encrypted channels.
+version: 2.0.0
 repository: https://github.com/marianz-bonfire/tarsier_websocket_client
 homepage: https://github.com/marianz-bonfire/tarsier_websocket_client
 issue_tracker: https://github.com/marianz-bonfire/tarsier_websocket_client/issues
 
-environment:
-  sdk: ">=3.0.0 <4.0.0"
+topics:
+  - websocket
+  - pusher
+  - realtime
+  - laravel
+  - network
 
-dev_dependencies:
-  lints: ^5.1.1
-  test: ^1.16.0
+environment:
+  sdk: ^3.5.0
 
 dependencies:
-  async: ^2.11.0
-  crypto: ^3.0.3
   http: ^1.2.0
-  meta: ^1.10.0
+  meta: ^1.15.0
   pinenacl: ^0.6.0
+  web_socket_channel: ^3.0.1
+
+dev_dependencies:
+  lints: ">=5.0.0 <7.0.0"
   stream_channel: ^2.1.2
-  uuid: ^4.5.1
+  test: ^1.25.0
 
 # This package supports all platforms listed below.
 platforms:

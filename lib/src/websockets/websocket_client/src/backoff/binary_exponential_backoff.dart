@@ -1,4 +1,4 @@
-import 'package:tarsier_websocket_client/src/websockets/websocket_client/web_socket_client.dart';
+import 'backoff.dart';
 
 /// {@template binary_exponential_backoff}
 /// A binary exponential backoff strategy.

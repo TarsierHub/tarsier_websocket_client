@@ -1,9 +1,12 @@
 import 'dart:async';
 
-import 'package:tarsier_websocket_client/src/websockets/websocket_client/src/socket_connection_state.dart';
+import 'socket_connection_state.dart';
 
 /// An object which contains information regarding the
 /// current WebSocket connection.
+///
+/// Listening to a [Connection] immediately emits the current [state],
+/// followed by every subsequent state change.
 abstract class Connection extends Stream<SocketConnectionState> {
   /// The current state of the WebSocket connection.
   SocketConnectionState get state;
@@ -25,13 +28,36 @@ class ConnectionController extends Connection {
   SocketConnectionState get state => _state;
 
   @override
+  bool get isBroadcast => true;
+
+  @override
   StreamSubscription<SocketConnectionState> listen(
     void Function(SocketConnectionState event)? onData, {
     Function? onError,
     void Function()? onDone,
     bool? cancelOnError,
   }) {
-    return _stream.distinct().listen(
+    // `Stream.multi` runs its callback synchronously on listen, so no state
+    // change can slip in between emitting the current state and subscribing
+    // to future ones.
+    final stream = Stream<SocketConnectionState>.multi((controller) {
+      controller.add(_state);
+      if (_controller.isClosed) {
+        controller.close();
+        return;
+      }
+      final subscription = _controller.stream.listen(
+        controller.add,
+        onError: controller.addError,
+        onDone: controller.close,
+      );
+      controller
+        ..onPause = subscription.pause
+        ..onResume = subscription.resume
+        ..onCancel = subscription.cancel;
+    });
+
+    return stream.distinct().listen(
           onData,
           onError: onError,
           onDone: onDone,
@@ -39,17 +65,13 @@ class ConnectionController extends Connection {
         );
   }
 
-  Stream<SocketConnectionState> get _stream async* {
-    yield _state;
-    yield* _controller.stream;
-  }
-
   /// Notifies listeners of a new connection [state].
   void add(SocketConnectionState state) {
+    if (_controller.isClosed) return;
     _state = state;
     _controller.add(state);
   }
 
   /// Closes the controller's stream.
-  void close() => _controller.close();
+  Future<void> close() => _controller.close();
 }

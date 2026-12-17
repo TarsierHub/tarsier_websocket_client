@@ -1,25 +1,35 @@
 import '../channels/channel.dart';
-import '../pusher_client_socket.dart';
+import '../misc/channel_prefixes.dart';
 import '../models/collection.dart';
+import '../pusher_client_socket.dart';
 
-/// Represents a collection of channels in Pusher.
+/// Represents a collection of channels.
 ///
 /// This class manages the lifecycle of channels, including creation,
-/// retrieval, and clearing. It extends the [Collection] class to provide
-/// additional functionality specific to Pusher channels.
+/// retrieval, and clearing.
 class ChannelsCollection extends Collection<Channel> {
   /// The Pusher client associated with the channels.
   final PusherClient client;
 
   /// Creates an instance of [ChannelsCollection].
-  ///
-  /// The [client] parameter specifies the Pusher client that owns this collection.
   ChannelsCollection(this.client);
 
-  /// Retrieves a channel by its name, creating it if it does not already exist.
+  /// Creates the right [Channel] subclass for [channelName].
+  Channel _create(String channelName) {
+    if (channelName.startsWith(ChannelPrefixes.privateEncrypted)) {
+      return PrivateEncryptedChannel(client: client, name: channelName);
+    } else if (channelName.startsWith(ChannelPrefixes.private)) {
+      return PrivateChannel(client: client, name: channelName);
+    } else if (channelName.startsWith(ChannelPrefixes.presence)) {
+      return PresenceChannel(client: client, name: channelName);
+    }
+    return Channel(client: client, name: channelName);
+  }
+
+  /// Retrieves a channel by its name, creating it if it does not already
+  /// exist.
   ///
-  /// The [channelName] parameter specifies the name of the channel.
-  /// The [subscribe] parameter, if `true`, subscribes to the channel upon creation.
+  /// The [subscribe] parameter, if `true`, subscribes to the channel.
   ///
   /// Supported channel types:
   /// - **Private Encrypted Channels**: Names starting with `private-encrypted-`.
@@ -27,53 +37,28 @@ class ChannelsCollection extends Collection<Channel> {
   /// - **Presence Channels**: Names starting with `presence-`.
   /// - **Public Channels**: All other channel names.
   ///
-  /// Returns a channel of type [T], which must extend [Channel].
+  /// Throws an [ArgumentError] if the channel is not of type [T].
   T channel<T extends Channel>(String channelName, {bool subscribe = false}) {
-    if (!contains(channelName)) {
-      if (channelName.startsWith("private-encrypted-")) {
-        add(
-          channelName,
-          PrivateEncryptedChannel(
-            client: client,
-            name: channelName,
-          ),
-        );
-      } else if (channelName.startsWith("private-")) {
-        add(
-          channelName,
-          PrivateChannel(
-            client: client,
-            name: channelName,
-          ),
-        );
-      } else if (channelName.startsWith("presence-")) {
-        add(
-          channelName,
-          PresenceChannel(
-            client: client,
-            name: channelName,
-          ),
-        );
-      } else {
-        add(
-          channelName,
-          Channel(client: client, name: channelName),
-        );
-      }
+    if (channelName.isEmpty) {
+      throw ArgumentError.value(
+          channelName, 'channelName', 'must not be empty');
     }
 
-    T channel = super.get(channelName)! as T;
-    if (subscribe) {
-      channel.subscribe();
+    if (!contains(channelName)) add(channelName, _create(channelName));
+
+    final channel = get(channelName)!;
+    if (channel is! T) {
+      throw ArgumentError(
+        'Channel "$channelName" is a ${channel.runtimeType}, not a $T',
+      );
     }
+
+    if (subscribe) channel.subscribe();
 
     return channel;
   }
 
   /// Unsubscribes from all channels and clears the collection.
-  ///
-  /// This method first iterates through all channels in the collection,
-  /// calling [unsubscribe] on each. Then, it clears the collection.
   @override
   void clear() {
     forEach((channel) => channel.unsubscribe());

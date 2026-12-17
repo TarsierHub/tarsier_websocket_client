@@ -2,88 +2,118 @@ import 'package:tarsier_websocket_client/src/utils/debug_utils.dart';
 
 /// Terminal color codes for styled log outputs.
 /// These ANSI escape codes enable text formatting in the console.
-final green = '\x1B[32m';
-final red = '\x1B[31m';
-final blue = '\x1B[34m';
-final navyBlue = '\x1B[36m';
-final yellow = '\x1B[33m';
-final reset = '\x1B[0m';
+const green = '\x1B[32m';
 
-final greenBg = '\x1B[48;5;10m';
-final redBg = '\x1B[48;5;9m';
-final blueBg = '\x1B[48;5;12m';
-final lightBlueBg = '\x1B[48;5;117m';
-final yellowBg = '\x1B[48;5;11m';
+/// ANSI red foreground.
+const red = '\x1B[31m';
 
+/// ANSI blue foreground.
+const blue = '\x1B[34m';
+
+/// ANSI cyan foreground.
+const navyBlue = '\x1B[36m';
+
+/// ANSI yellow foreground.
+const yellow = '\x1B[33m';
+
+/// ANSI reset.
+const reset = '\x1B[0m';
+
+/// ANSI green background.
+const greenBg = '\x1B[48;5;10m';
+
+/// ANSI red background.
+const redBg = '\x1B[48;5;9m';
+
+/// ANSI blue background.
+const blueBg = '\x1B[48;5;12m';
+
+/// ANSI light blue background.
+const lightBlueBg = '\x1B[48;5;117m';
+
+/// ANSI yellow background.
+const yellowBg = '\x1B[48;5;11m';
+
+/// Centers [text] in a field of [width] characters, enclosed in brackets.
 String formatInBrackets(String text, [int width = 34]) {
-  int padding =
-      (width - text.length) ~/ 2; // Calculate spaces needed on both sides
-  String paddedText = text.padLeft(text.length + padding).padRight(width);
-  return "[$paddedText]"; // Enclose in brackets
+  final padding = (width - text.length) ~/ 2;
+  final paddedText = text.padLeft(text.length + padding).padRight(width);
+  return '[$paddedText]';
 }
 
+/// Prints [object] in debug mode only.
 void printDebug(Object? object) {
   if (DebugUtils.isDebug) {
+    // ignore: avoid_print
     print(object);
   }
 }
 
-printError(String tag, String message, [String character = '🚨']) {
+/// Prints an error log line in debug mode.
+void printError(String tag, String message, [String character = '🚨']) {
   printDebug(
-      '$red${"[$character ERROR  ]${formatInBrackets(tag)}: $message"}$reset');
+      '$red[$character ERROR  ]${formatInBrackets(tag)}: $message$reset');
 }
 
-printInfo(String tag, String message, [String character = '💡']) {
+/// Prints an info log line in debug mode.
+void printInfo(String tag, String message, [String character = '💡']) {
   printDebug(
-      '$blue${"[$character INFO   ]${formatInBrackets(tag)}: $message"}$reset');
+      '$blue[$character INFO   ]${formatInBrackets(tag)}: $message$reset');
 }
 
-printWarning(String tag, String message, [String character = '⚡']) {
+/// Prints a warning log line in debug mode.
+void printWarning(String tag, String message, [String character = '⚡']) {
   printDebug(
-      '$yellow${"[$character WARNING]${formatInBrackets(tag)}: $message"}$reset');
+      '$yellow[$character WARNING]${formatInBrackets(tag)}: $message$reset');
 }
 
-printSuccess(String tag, String message, [String character = '✅']) {
+/// Prints a success log line in debug mode.
+void printSuccess(String tag, String message, [String character = '✅']) {
   printDebug(
-      '$green${"[$character SUCCESS]${formatInBrackets(tag)}: $message"}$reset');
+      '$green[$character SUCCESS]${formatInBrackets(tag)}: $message$reset');
 }
 
-printVerbose(String tag, String message, [String character = '💎']) {
+/// Prints a verbose log line in debug mode.
+void printVerbose(String tag, String message, [String character = '💎']) {
   printDebug(
-      '$reset${"[$character VERBOSE]${formatInBrackets(tag)}: $message"}$reset');
+      '$reset[$character VERBOSE]${formatInBrackets(tag)}: $message$reset');
 }
 
-enum DebugType { error, info, warning, success, verbose }
+/// The severity of a log line.
+enum DebugType {
+  /// An error.
+  error,
 
-printLog(
-    {required String tag,
-    required dynamic message,
-    DebugType type = DebugType.info}) {
+  /// Informational.
+  info,
+
+  /// A warning.
+  warning,
+
+  /// A success.
+  success,
+
+  /// Verbose details.
+  verbose,
+}
+
+/// Prints [message] with [tag] using the style of [type], in debug mode.
+void printLog({
+  required String tag,
+  required dynamic message,
+  DebugType type = DebugType.info,
+}) {
+  final text = '$message';
   switch (type) {
     case DebugType.verbose:
-      {
-        printVerbose(tag, message);
-        break;
-      }
+      printVerbose(tag, text);
     case DebugType.info:
-      {
-        printInfo(tag, message);
-        break;
-      }
+      printInfo(tag, text);
     case DebugType.error:
-      {
-        printError(tag, message);
-        break;
-      }
+      printError(tag, text);
     case DebugType.warning:
-      {
-        printWarning(tag, message);
-        break;
-      }
+      printWarning(tag, text);
     case DebugType.success:
-      {
-        printSuccess(tag, message);
-        break;
-      }
+      printSuccess(tag, text);
   }
 }

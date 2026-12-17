@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+/// The `channel_data` returned by the auth endpoint for presence channels.
 class ChannelData {
   /// The user id of the channel data.
   final String userId;
@@ -7,21 +8,27 @@ class ChannelData {
   /// The user info of the channel data.
   final dynamic userInfo;
 
-  const ChannelData({required this.userId, this.userInfo = false});
+  /// Creates a [ChannelData].
+  const ChannelData({required this.userId, this.userInfo});
 
   /// Creates a new instance from a json map.
-  factory ChannelData.fromJson(Map json) => ChannelData(
-        userId: json["user_id"] ?? '',
-        userInfo: json["user_info"],
+  ///
+  /// Numeric user ids are converted to strings.
+  factory ChannelData.fromJson(Map<dynamic, dynamic> json) => ChannelData(
+        userId: (json['user_id'] ?? '').toString(),
+        userInfo: json['user_info'],
       );
 
   /// Creates a new instance from a json string.
+  ///
+  /// Returns `null` when [jsonString] encodes `null`, and throws a
+  /// [FormatException] when it is not a valid JSON object.
   static ChannelData? fromJsonString(String jsonString) {
-    dynamic json;
+    final Object? json;
     try {
       json = jsonDecode(jsonString);
-    } catch (e) {
-      throw Exception(
+    } on FormatException {
+      throw FormatException(
         'Invalid channel_data json string "$jsonString", cannot decode json',
       );
     }
@@ -29,8 +36,8 @@ class ChannelData {
     if (json == null) return null;
 
     if (json is! Map) {
-      throw Exception(
-        "Invalid channel_data response data [$json], excepted Map got ${json.runtimeType}",
+      throw FormatException(
+        'Invalid channel_data [$json], expected Map got ${json.runtimeType}',
       );
     }
 
@@ -39,8 +46,8 @@ class ChannelData {
 
   /// Converts the instance to a json map.
   Map<String, dynamic> toJson() => {
-        "user_id": userId,
-        "user_info": userInfo,
+        'user_id': userId,
+        'user_info': userInfo,
       };
 
   /// Converts the instance to a json string.

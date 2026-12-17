@@ -1,59 +1,81 @@
-# This workflow uses actions that are not certified by GitHub.
-# They are provided by a third-party and are governed by
-# separate terms of service, privacy policy, and support
-# documentation.
-
 name: Dart CI
 
 on:
   push:
     branches: [ "master" ]
-    paths-ignore: [ '**.md', 'example/**' ]
+    paths-ignore: [ '**.md', 'example/flutter_example/**' ]
   pull_request:
     branches: [ "master" ]
-    paths-ignore: [ '**.md', 'example/**' ]
+    paths-ignore: [ '**.md', 'example/flutter_example/**' ]
   schedule:
-    # Runs at 00:00 UTC on the 1, 8, 15, 22 and 29th of every month.
-    - cron: '0 0 */7 * *'
+    # Weekly, on Monday at 00:00 UTC.
+    - cron: '0 0 * * 1'
   workflow_dispatch:
 
 jobs:
   build-dart:
     runs-on: ubuntu-latest
-    
+
     strategy:
+      fail-fast: false
       matrix:
-        sdk: [ beta, stable, 3.2.1 ]
+        # The minimum supported SDK, the latest stable and the next release.
+        sdk: [ '3.5.0', stable, beta ]
 
     steps:
       - uses: actions/checkout@v4
 
       - name: Setup Dart
-        uses: dart-lang/setup-dart@v1.6.0
+        uses: dart-lang/setup-dart@v1
         with:
           sdk: ${{ matrix.sdk }}
 
       - name: Print Dart version
         run: dart --version
 
-      - name: Format code
-        #if: ${{ matrix.sdk == 'stable' }}
-        run: dart format .
+      - name: Install dependencies
+        run: dart pub get
 
-      - name: Active coverage
-        run: dart pub global activate coverage
+      - name: Verify formatting
+        if: ${{ matrix.sdk == 'stable' }}
+        run: dart format --output=none --set-exit-if-changed lib test example/tarsier_websocket_client_example.dart
 
-      - name: Run tests
-        run: dart run test
+      - name: Analyze project source
+        run: dart analyze --fatal-infos
 
-      - name: Install Codecov requirements using pytest
-        run: pip install pytest pytest-cov
+      - name: Run tests (VM)
+        run: dart test --coverage=coverage
 
-      - name: Run tests and generate a coverage report
-        run: pytest --cov-branch --cov-report=xml
-        
+      - name: Run tests (Chrome)
+        if: ${{ matrix.sdk == 'stable' }}
+        run: |
+          dart test --platform chrome --compiler dart2js
+          dart test --platform chrome --compiler dart2wasm
+
+      - name: Compile the example for the web
+        if: ${{ matrix.sdk == 'stable' }}
+        run: |
+          dart compile js example/tarsier_websocket_client_example.dart -o /tmp/example.js
+          dart compile wasm example/tarsier_websocket_client_example.dart -o /tmp/example.wasm
+
+      - name: Check the pub.dev score (pana)
+        if: ${{ matrix.sdk == 'stable' }}
+        run: |
+          sudo apt-get install -y webp
+          dart pub global activate pana
+          dart pub global run pana --no-warning --exit-code-threshold 0 .
+
+      - name: Generate coverage report
+        if: ${{ matrix.sdk == 'stable' }}
+        run: |
+          dart pub global activate coverage
+          dart pub global run coverage:format_coverage --lcov --in=coverage --out=coverage/lcov.info --report-on=lib
+
       - name: Upload coverage reports to Codecov
+        if: ${{ matrix.sdk == 'stable' }}
         uses: codecov/codecov-action@v5
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
-          slug: marianz-bonfire/pubspec_checker
+          slug: marianz-bonfire/tarsier_websocket_client
+          files: coverage/lcov.info
+          fail_ci_if_error: false

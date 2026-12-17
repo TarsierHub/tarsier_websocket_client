@@ -1,4 +1,4 @@
-import 'package:tarsier_websocket_client/src/websockets/websocket_client/web_socket_client.dart';
+import 'backoff.dart';
 
 /// {@template linear_backoff}
 /// A linear backoff strategy.

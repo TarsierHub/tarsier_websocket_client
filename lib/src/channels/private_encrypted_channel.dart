@@ -1,59 +1,78 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import '../misc/exceptions.dart';
+import '../models/auth_data.dart';
 import '../utils/print_debug.dart';
 import 'channel.dart';
 
-
-/// Represents a private encrypted channel that inherits from [PrivateChannel].
+/// Represents a private encrypted channel (`private-encrypted-`).
 ///
-/// The [PrivateEncryptedChannel] class provides functionality for
-/// handling encrypted messages exchanged over a private channel.
-/// It employs a shared secret to decrypt incoming event data.
+/// Events received on this channel are end-to-end encrypted with the shared
+/// secret returned by the auth endpoint and are decrypted before being passed
+/// to listeners. Events that fail to decrypt are reported through
+/// [onDecryptionError].
 class PrivateEncryptedChannel extends PrivateChannel {
-  /// Creates an instance of [PrivateEncryptedChannel] with the specified [client] and [name].
-  ///
-  /// The [client] parameter is the instance of the Pusher client,
-  /// and the [name] parameter is the name of the encrypted channel to connect to.
+  /// Creates an instance of [PrivateEncryptedChannel] with the specified
+  /// [client] and [name].
   PrivateEncryptedChannel({
     required super.client,
     required super.name,
   });
 
-  /// Decrypts the provided data map using the shared secret.
-  ///
-  /// Throws an [Exception] if the shared secret is missing
-  /// in the authentication data. The decryption process is handled
-  /// by the [decryptChannelData] method of the Pusher client options.
-  Map<String, dynamic> _decrypt(Map<String, dynamic> data) {
-    if (sharedSecret == null) {
-      throw Exception("SharedSecret is missing in the auth data");
-    }
-
-    return client.options.decryptChannelData(sharedSecret!, data);
-  }
-
   /// The shared secret for the encrypted channel.
   ///
-  /// Returns the shared secret as a [Uint8List] if it exists
-  /// in the authentication data; otherwise, returns null.
+  /// Returns the shared secret as a [Uint8List] if it exists in the
+  /// authentication data; otherwise, returns `null`.
   Uint8List? get sharedSecret => authData?.sharedSecret != null
       ? base64Decode(authData!.sharedSecret!)
       : null;
 
-  /// Handles the incoming event by decrypting the data, if it is not a Pusher internal event.
-  ///
-  /// This overrides the base [handleEvent] method from [PrivateChannel].
-  /// If the event data is a map and does not start with "pusher:", it will
-  /// attempt to decrypt the data before passing it to the superclass method.
-  /// Logs an error if decryption fails.
   @override
-  void handleEvent(String event, [data]) {
-    if (data is Map && !event.startsWith("pusher:")) {
+  void validateAuthData(AuthData data) {
+    if (data.sharedSecret == null || data.sharedSecret!.isEmpty) {
+      throw PusherAuthException(
+        'No shared_secret in the auth response for encrypted channel $name',
+      );
+    }
+  }
+
+  /// Binds a listener called when an event cannot be decrypted.
+  ///
+  /// The listener receives a map with the `event` name and the `error`.
+  void onDecryptionError(Function listener) =>
+      bind('pusher:decryption_error', listener);
+
+  /// Handles the incoming event, decrypting the data of every non-protocol
+  /// event before passing it to the listeners.
+  @override
+  void handleEvent(String event, [dynamic data]) {
+    if (!event.startsWith('pusher:') && !event.startsWith('pusher_internal:')) {
       try {
-        data = _decrypt(data as Map<String, dynamic>);
+        final secret = sharedSecret;
+        if (secret == null) {
+          throw StateError('SharedSecret is missing in the auth data');
+        }
+        if (data is! Map) {
+          throw FormatException(
+            'Expected encrypted payload map, got ${data.runtimeType}',
+          );
+        }
+        data = options.decryptChannelData(
+          secret,
+          Map<String, dynamic>.from(data),
+        );
       } catch (e) {
-        options.log("ERROR", channel: name, message: "Failed to decrypt event data: $e", type: DebugType.error);
+        options.log(
+          'DECRYPTION_ERROR',
+          channel: name,
+          message: 'Failed to decrypt event [$event] data: $e',
+          type: DebugType.error,
+        );
+        super.handleEvent('pusher:decryption_error', {
+          'event': event,
+          'error': e.toString(),
+        });
         return;
       }
     }
@@ -61,13 +80,11 @@ class PrivateEncryptedChannel extends PrivateChannel {
     super.handleEvent(event, data);
   }
 
-  /// Triggers an event on the channel (Disabled for encrypted channels).
+  /// Client events are not supported on encrypted channels.
   ///
-  /// This method is overridden from the [PrivateChannel] class to prevent
-  /// triggering events on encrypted channels. An exception is thrown
-  /// if an attempt is made to invoke this method.
+  /// Always throws an [UnsupportedError].
   @override
-  void trigger(String event, [data]) {
-    throw Exception("Cannot trigger events on an encrypted channel");
+  bool trigger(String event, [dynamic data]) {
+    throw UnsupportedError('Cannot trigger events on an encrypted channel');
   }
 }

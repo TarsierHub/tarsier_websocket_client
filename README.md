@@ -1,6 +1,6 @@
 <p align="center">
   <a href="https://pub.dev/packages/tarsier_websocket_client">
-    <img height="260" src="https://raw.githubusercontent.com/marianz-bonfire/tarsier_websocket_client/master/assets/logo.png">
+    <img height="160" src="https://raw.githubusercontent.com/marianz-bonfire/tarsier_websocket_client/master/assets/logo160.png">
   </a>
   <h1 align="center">Tarsier WebSocket Client</h1>
 </p>
@@ -29,27 +29,23 @@
 </p>
 
 
+**Tarsier WebSocket Client** is a Dart package for managing WebSocket connections and real-time event handling. It implements the Pusher WebSocket protocol (version 7) used by [pusher.com](https://pusher.com/docs/channels/) and by self-hosted servers such as [Laravel WebSockets](https://beyondco.de/docs/laravel-websockets/getting-started/introduction), [Laravel Reverb](https://reverb.laravel.com) and [Soketi](https://soketi.app).
 
-**Tarsier WebSocket Client** is a Dart package for managing WebSocket connections and real-time event handling. It is designed to be compatible with the Pusher WebSocket protocol used by [pusher.com](https://pusher.com/docs/channels/). This package extends the functionality of the `pusher_client` package to support the *Windows platform*, while maintaining compatibility with other platforms.
-
-~~This package has been tested with [Laravel WebSockets](https://beyondco.de/docs/laravel-websockets/getting-started/introduction) from [BeyondCode](https://beyondco.de/). Although not explicitly tested with Pusher.com, it is expected to work with Pusher due to protocol compatibility.~~
-
-This package has been tested and verified to work with [Laravel WebSockets](https://beyondco.de/docs/laravel-websockets/getting-started/introduction) by [BeyondCode](https://beyondco.de/) as well as [pusher.com](https://pusher.com/docs/channels/).
-Since both services follow the same protocol, they are fully supported.
+It is written in pure Dart and runs on **every platform**: Android, iOS, macOS, Windows, Linux and the **web** (JavaScript and WebAssembly).
 
 
 ## ✨ Features
-- **WebSocket Connection Management**: Connect, disconnect, and manage state seamlessly.
+- **WebSocket Connection Management**: Connect, disconnect, reconnect and observe the connection state.
 - **Channel Types**:
     - `Public Channels`: Basic channels without authentication.
-    - `Private Channels`: Secure channels requiring authentication.
-    - `Presence Channels`: Channels for tracking online users and presence data.
-    - `Private Encrypted Channels`: Secure and encrypted channels for sensitive data.
-- **Event Handling**: Bind, unbind, and handle custom events.
-- **Authentication**: Secure private and presence channels with authentication options.
-- **Encryption**: Support for encrypted channels using SecretBox for secure communication.
-- **Windows Platform Support**: Extends the pusher_client package to work on Windows
-- **Reconnection Logic**: Automatic reconnection with configurable retry attempts and intervals.
+    - `Private Channels`: Secure channels requiring authentication, with client events.
+    - `Presence Channels`: Channels tracking online members.
+    - `Private Encrypted Channels`: End-to-end encrypted channels (NaCl `secretbox`).
+- **Event Handling**: Bind and unbind listeners per channel, globally, or for every event (`*`).
+- **Authentication**: HTTP auth endpoint (e.g. Laravel's `/broadcasting/auth`) or a custom authorizer.
+- **Reliable Connections**: Automatic reconnection with configurable attempts and delay,
+  activity checks (ping/pong), and automatic re-subscription of channels after reconnecting.
+- **All Platforms**: No `dart:io` dependency on the web; works on Flutter and plain Dart.
 - **Logging**: Configurable logging for debugging and monitoring.
 
 <p align="center">
@@ -58,30 +54,24 @@ Since both services follow the same protocol, they are fully supported.
   </a>
 </p>
 
-## 👋 Disclaimer
-~~This package is designed to work with the Pusher WebSocket protocol. It has been thoroughly tested with [Laravel WebSockets](https://beyondco.de/docs/laravel-websockets/getting-started/introduction) but not explicitly with the official [pusher.com](https://pusher.com/docs/channels/) service. If it works with [Laravel WebSockets](https://beyondco.de/docs/laravel-websockets/getting-started/introduction), it is likely to work with [pusher.com](https://pusher.com/docs/channels/) due to protocol compatibility. Feedback from developers testing it with Pusher.com is highly appreciated.~~
+## 👋 Compatibility
+This package is designed for the **Pusher WebSocket protocol**.
 
-This package is designed for the **Pusher WebSocket protocol**.  It has been tested with **Laravel WebSockets (BeyondCode)** and **Pusher (pusher.com)**.
-
-> **Note / TODO:**  
-> Compatibility with **Laravel Reverb** has not yet been fully tested and is planned for a future update.
-
-
-### Compatibility Roadmap
-- ✅ Laravel WebSockets (BeyondCode)
 - ✅ Pusher (pusher.com)
-- ⏳ Laravel Reverb (planned)
+- ✅ Laravel WebSockets (BeyondCode)
+- ⏳ Laravel Reverb and Soketi: they implement the same protocol and are expected to work, but have
+  not yet been verified by the maintainers. Feedback is welcome!
 
 
 ## 🚀 Installation
 Add the package to your `pubspec.yaml`:
 ```yaml
 dependencies:
-  tarsier_websocket_client: ^1.1.1
+  tarsier_websocket_client: ^2.0.0
 ```
-Install it by running:
+Or run:
 ```sh
-flutter pub get
+dart pub add tarsier_websocket_client
 ```
 Import it in your Dart code:
 ```dart
@@ -89,9 +79,8 @@ import 'package:tarsier_websocket_client/tarsier_websocket_client.dart';
 ```
 
 ## 📒 Usage
-- **Basic Setup**
-    
-    Here's an example of setting up and using the Tarsier WebSocket Client:
+
+### Basic setup
 
 ```dart
 import 'package:tarsier_websocket_client/tarsier_websocket_client.dart';
@@ -100,82 +89,160 @@ void main() {
   final client = TarsierWebsocketClient(
     options: PusherOptions(
       key: 'your-app-key',
-      authOptions: PusherAuthOptions(
-        endpoint: 'https://example.com/auth',
-        headers: {
-          'Authorization': 'Bearer your-token',
-        },
+      cluster: 'mt1', // Pusher Channels
+      auth: PusherAuthOptions(
+        'https://example.com/broadcasting/auth',
+        headers: {'Authorization': 'Bearer your-token'},
       ),
     ),
   );
 
-  // Log event when there's an error on connection
-  client.onConnectionError((error) {
-    print("Connection error: $error");
+  client.onConnectionStateChange((change) {
+    print('${change.previousState} -> ${change.currentState}');
   });
-  client.onError((error) {
-    print("Error: $error");
-  });
-  client.onDisconnected((data) {
-    print("Disconnected: $data");
-  });
+  client.onConnectionError((error) => print('Connection error: $error'));
+  client.onError((error) => print('Error: $error'));
 
-  // Connect to the WebSocket server
-  client.connect();
-
-  // Subscribe to a public channel
+  // Subscribe to a public channel. Subscriptions made before the connection
+  // is established are sent as soon as it is.
   final channel = client.subscribe<Channel>('my-channel');
   channel.bind('my-event', (data) {
     print('Event received: $data');
   });
-
-  // Subscribe to a private channel
-  final privateChannel = client.private('private-my-channel');
-  privateChannel.bind('my-private-event', (data) {
-    print('Private event received: $data');
-  });
-
-  // Disconnect when done
-  client.disconnect();
 }
 ```
-- **Presence Channel Example**
-```dart
-final presenceChannel = client.presence('presence-my-channel');
-presenceChannel.bind('user-joined', (data) {
-  print('A new user joined: $data');
-});
-```
-- **Logging**
 
-Enable logging for debugging:
+`autoConnect` is `true` by default. Set it to `false` and call `client.connect()` to connect later.
+Call `await client.disconnect()` when you are done.
+
+### Self-hosted servers (Laravel WebSockets, Reverb, Soketi)
+
 ```dart
 final client = TarsierWebsocketClient(
   options: PusherOptions(
     key: 'your-app-key',
-    enableLogging: true, //Set to true if you want to enable logging
-    authOptions: PusherAuthOptions(endpoint: 'https://example.com/auth'),
+    host: '192.168.1.10', // also accepts 'host:port' or 'wss://host/path'
+    wsPort: 6001,
+    encrypted: false, // `true` (default) uses wss and wssPort (443)
+    auth: PusherAuthOptions(
+      'http://192.168.1.10/broadcasting/auth',
+      headers: {
+        'Accept': 'application/json',
+        'Authorization': 'Bearer your-token',
+      },
+    ),
   ),
 );
 ```
+
+### Private channels
+
+```dart
+final orders = client.private('orders', subscribe: true); // private-orders
+orders.onSubscriptionError((error) => print('Auth failed: $error'));
+orders.bind('order-shipped', (data) => print(data));
+
+// Client events (must be enabled on the server).
+if (orders.subscribed) orders.trigger('typing', {'user': 1}); // client-typing
+```
+
+### Presence channels
+
+```dart
+final room = client.presence('chat', subscribe: true); // presence-chat
+room.onSubscriptionSuccess(() {
+  print('Online: ${room.members.map((m) => m.id)}');
+  print('Me: ${room.member}');
+});
+room.onMemberAdded((member) => print('Joined: $member'));
+room.onMemberRemoved((member) => print('Left: $member'));
+```
+
+### Encrypted channels
+
+```dart
+final vault = client.privateEncrypted('vault', subscribe: true);
+vault.bind('secret-event', (data) => print(data)); // already decrypted
+vault.onDecryptionError((error) => print(error));
+```
+
+### Listening to every event
+
+```dart
+client.bind('*', (event) {
+  print('${event['channel']}: ${event['event']} -> ${event['data']}');
+});
+```
+
+Listeners may take no argument, the event data, or the data and the channel name:
+
+```dart
+client.bind('my-event', () => print('called'));
+client.bind('my-event', (data) => print(data));
+client.bind('my-event', (data, channel) => print('$channel: $data'));
+```
+
+### Custom authorization
+
+```dart
+final client = TarsierWebsocketClient(
+  options: PusherOptions(
+    key: 'your-app-key',
+    auth: PusherAuthOptions(
+      '',
+      authorizer: (channelName, socketId) async {
+        // Call your API and return its JSON response:
+        // {"auth": "...", "channel_data": "...", "shared_secret": "..."}
+        return await myApi.authorize(channelName, socketId);
+      },
+    ),
+  ),
+);
+```
+
+### Logging
+
+```dart
+final client = TarsierWebsocketClient(
+  options: PusherOptions(
+    key: 'your-app-key',
+    enableLogging: true, // logs are printed in debug mode only
+  ),
+);
+```
+
 ## ⚒️ API Reference
 
 ### Classes
-- `TarsierWebsocketClient`: Main entry point for managing WebSocket connections.
-- `PusherOptions`: Configures connection options such as authentication, encryption, and timeouts.
-- `PusherAuthOptions`: Authentication options for private and presence channels.
-- `Channel`: Base class for public channels.
-- `PrivateChannel`: Secure channels requiring authentication.
-- `PresenceChannel`: Channels with presence tracking.
-- `PrivateEncryptedChannel`: Secure and encrypted channels.
-### Methods
-- `connect()`: Establishes a connection to the WebSocket server.
-- `disconnect()`: Closes the connection.
-- `subscribe(channelName)`: Subscribes to a channel by name.
-- `unsubscribe(channelName)`: Unsubscribes from a channel.
-- `unsubscribeAll()`: Unsubscribes from all channels.
-- `bind(event, listener)`: Binds a listener to an event.
-- `unbind(event, listener)`: Unbinds a listener from an event.
+- `TarsierWebsocketClient` / `PusherClient`: Main entry point for managing the connection and channels.
+- `PusherOptions`: Connection options (host, cluster, ports, timeouts, reconnection, logging, ...).
+- `PusherAuthOptions`: Authentication options for private, presence and encrypted channels.
+- `Channel`: Public channels.
+- `PrivateChannel`: Channels requiring authentication.
+- `PresenceChannel`: Channels with presence tracking (`members`, `member`, `memberCount`).
+- `PrivateEncryptedChannel`: End-to-end encrypted channels.
+
+### Client methods
+- `connect()`, `disconnect([code, reason])`, `reconnect()`
+- `subscribe(name)`, `private(name)`, `presence(name)`, `privateEncrypted(name)`, `channel(name)`
+- `unsubscribe(name)`, `unsubscribeAll()`, `getChannel(name)`, `channels`
+- `bind(event, listener)`, `unbind(event, [listener])`, `unbindAll()`, `sendEvent(event, [data, channel])`
+- `onConnectionStateChange`, `onConnecting`, `onConnected`, `onConnectionEstablished`, `onReconnecting`,
+  `onReconnected`, `onDisconnecting`, `onDisconnected`, `onConnectionError`, `onError`
+
+### Channel methods
+- `bind(event, listener)`, `unbind(event, [listener])`, `unbindAll()`, `unsubscribe()`
+- `onSubscriptionSuccess`, `onSubscriptionError`, `onSubscriptionCount`
+- `trigger(event, [data])` (private and presence channels)
+
+## 🔄 Migrating from 1.x
+- `PusherAuthOptions` takes the endpoint as its first positional argument: `PusherAuthOptions('https://...')`.
+- `WebSocketChannel` and `IOWebSocketChannel` are no longer re-exported: import
+  `package:web_socket_channel` directly if you need them.
+- `disconnect()` and `Channel.subscribe()` return a `Future`; `sendEvent()` and `trigger()` return a `bool`.
+
+See the [CHANGELOG](https://github.com/marianz-bonfire/tarsier_websocket_client/blob/master/CHANGELOG.md) for details.
+
 ## 🎖️ License
 This project is licensed under the [MIT License](https://mit-license.org/). See the LICENSE file for details.
 ## 🐞 Contributing

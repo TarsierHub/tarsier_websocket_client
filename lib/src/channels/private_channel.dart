@@ -1,170 +1,239 @@
 import 'dart:convert';
+
 import 'package:http/http.dart' as http;
+import 'package:meta/meta.dart';
+
+import '../misc/channel_prefixes.dart';
+import '../misc/exceptions.dart';
 import '../models/auth_data.dart';
 import '../models/member.dart';
 import '../utils/print_debug.dart';
 import 'channel.dart';
 
-/// Represents a private channel in Pusher, which allows for authenticated user interactions.
+/// Represents a private channel, which requires the user to be authorized.
 ///
-/// The `PrivateChannel` class extends the base `Channel` class
-/// and adds functionalities specific to private channels, including
-/// user authentication and subscription management.
+/// Subscribing first authorizes the connection against
+/// [PusherAuthOptions.endpoint] (or [PusherAuthOptions.authorizer]) and then
+/// sends the signed subscription to the server. Private channels also allow
+/// sending client events with [trigger].
 class PrivateChannel extends Channel {
-  /// Creates a [PrivateChannel] instance with the specified [client] and [name].
-  ///
-  /// The [client] parameter is the instance of the Pusher client,
-  /// and the [name] parameter is the name of the channel to connect to.
+  /// Creates a [PrivateChannel] instance with the specified [client] and
+  /// [name].
   PrivateChannel({
     required super.client,
     required super.name,
-  }) {
-    onSubscriptionSuccess(_onSubscriptionSuccess);
-    onSubscriptionCount(_onSubscriptionCount);
-  }
+  });
 
+  /// The id of the authenticated user, available for presence channels once
+  /// the channel has been authorized.
   String? userId;
 
   /// The user member of the channel.
   ///
-  /// Returns a [Member] instance if [userId] is not null;
-  /// Otherwise, returns null. The [Member] class represents
-  /// the authenticated user subscribed to this channel.
-  Member? get member => userId != null ? Member(id: userId!) : null;
+  /// Returns a [Member] instance if [userId] is not null; otherwise `null`.
+  Member? get member => userId != null
+      ? Member(id: userId!, info: authData?.channelData?.userInfo)
+      : null;
 
+  /// The data returned by the last successful authorization.
   AuthData? authData;
+
+  int _subscribeAttempt = 0;
 
   /// Subscribes to the private channel.
   ///
-  /// This method sends a subscription request to the server and retrieves
-  /// the authentication data needed to authenticate the channel
-  /// for the current user. If the client is not connected or already
-  /// subscribed (unless forced), this operation will not be performed.
+  /// Authorizes the connection, then sends the subscription request. If the
+  /// client is not connected or the channel is already subscribed (unless
+  /// [force] is `true`), nothing happens; the channel is subscribed
+  /// automatically once the client connects.
   ///
-  /// Throws an [Exception] if the authentication response is invalid
-  /// or if the subscription fails.
+  /// Authorization failures are reported through the
+  /// `pusher:subscription_error` event (see [onSubscriptionError]) and the
+  /// channel's `pusher:error` event.
   @override
-  void subscribe([bool force = false]) async {
-    if (!client.connected ||
-        (subscribed && !force) ||
-        client.socketId == null) {
-      return;
-    }
+  Future<void> subscribe([bool force = false]) async {
+    if (!client.connected || client.socketId == null) return;
+    if (subscribed && !force) return;
 
     subscribed = false;
+    final attempt = ++_subscribeAttempt;
+    final socketId = client.socketId!;
 
-    options.log("SUBSCRIBE", channel: name);
+    options.log('SUBSCRIBE', channel: name);
 
-    var payload = {
-      "channel_name": name,
-      "socket_id": client.socketId,
-    };
+    try {
+      final response = await authorize(socketId);
 
-    // Check if identifier is not null and not empty, then merge
-    if (options.identifier != null && options.identifier!.isNotEmpty) {
-      payload = {
-        ...payload,
-        ...options.identifier!,
-      };
-    }
+      // Ignore outdated responses: the channel was unsubscribed, subscribed
+      // again, or the connection changed while waiting.
+      if (!_isCurrentAttempt(attempt, socketId)) return;
 
-    var authHeaders = {
-      ...authOptions.headers,
-      'x-app-key': options.key,
-    };
+      final data = AuthData.fromJson(response);
+      validateAuthData(data);
+      authData = data;
+      userId = data.channelData?.userId;
 
-    final response = await http.post(
-      Uri.parse(authOptions.endpoint),
-      body: payload,
-      headers: authHeaders,
-    );
-
-    options.log(
-      "AUTH_RESPONSE",
-      channel: name,
-      data: {"options": '$authOptions', "payload": payload, "response": response.body},
-    );
-
-    if (response.statusCode == 200) {
-      // try {
-      final data = jsonDecode(response.body);
-
-      if (data is! Map) {
-        throw Exception(
-          "Invalid auth response data [$data], expected Map got ${data.runtimeType}",
-        );
-      } else if (!data.containsKey("auth")) {
-        throw Exception(
-          "Invalid auth response data [$data], auth key is missing",
-        );
-      }
-      authData = AuthData.fromJson(data);
-      userId = authData!.channelData?.userId;
-      client.sendEvent("pusher:subscribe", {
-        "channel": name,
-        "auth": authData!.auth,
-        "channel_data": authData!.channelData?.toJsonString(),
+      client.sendEvent('pusher:subscribe', {
+        'channel': name,
+        'auth': data.auth,
+        if (data.channelDataRaw != null) 'channel_data': data.channelDataRaw,
       });
-      // } catch (e) {
-      //   handleEvent("pusher:error", e);
-      // }
-    } else {
+    } catch (error) {
+      if (!_isCurrentAttempt(attempt, socketId)) return;
+
+      options.log(
+        'AUTH_ERROR',
+        channel: name,
+        message: error.toString(),
+        type: DebugType.error,
+      );
+      handleEvent('pusher:subscription_error', {
+        'type': 'AuthError',
+        'error': error.toString(),
+        if (error is PusherAuthException && error.statusCode != null)
+          'status': error.statusCode,
+      });
       handleEvent(
-        "pusher:error",
-        "Unable to authenticate channel $name, status code: ${response.statusCode}",
+        'pusher:error',
+        'Unable to authenticate channel $name: $error',
       );
     }
   }
 
-  void _onSubscriptionSuccess(dynamic data) {
-    options.log("SUBSCRIPTION_SUCCESS", channel: name, type: DebugType.success);
+  bool _isCurrentAttempt(int attempt, String socketId) =>
+      attempt == _subscribeAttempt &&
+      client.connected &&
+      client.socketId == socketId &&
+      identical(client.channelsCollection.get(name), this);
 
-    subscribed = true;
+  /// Requests the authorization data for this channel.
+  ///
+  /// Uses [PusherAuthOptions.authorizer] when provided, otherwise posts
+  /// `socket_id`, `channel_name` and [PusherOptions.identifier] to
+  /// [PusherAuthOptions.endpoint].
+  ///
+  /// Throws a [PusherAuthException] when the response is invalid.
+  @protected
+  Future<Map<String, dynamic>> authorize(String socketId) async {
+    final authorizer = authOptions.authorizer;
+    if (authorizer != null) {
+      final result = await authorizer(name, socketId);
+      if (!result.containsKey('auth')) {
+        throw PusherAuthException(
+          'Invalid authorizer result [$result], auth key is missing',
+        );
+      }
+      return result;
+    }
+
+    if (authOptions.endpoint.isEmpty) {
+      throw const PusherAuthException(
+        'No auth endpoint configured, set PusherOptions.auth',
+      );
+    }
+
+    final body = <String, String>{
+      'socket_id': socketId,
+      'channel_name': name,
+      ...?options.identifier?.map(
+        (key, value) => MapEntry(key, value?.toString() ?? ''),
+      ),
+    };
+
+    final response = await http.post(
+      Uri.parse(authOptions.endpoint),
+      body: body,
+      headers: {
+        ...authOptions.headers,
+        'x-app-key': options.key,
+      },
+    );
+
+    options.log(
+      'AUTH_RESPONSE',
+      channel: name,
+      data: {
+        'options': '$authOptions',
+        'status': response.statusCode,
+        'response': response.body,
+      },
+    );
+
+    if (response.statusCode != 200) {
+      throw PusherAuthException(
+        'Unable to authenticate channel $name',
+        statusCode: response.statusCode,
+        body: response.body,
+      );
+    }
+
+    final Object? data;
+    try {
+      data = jsonDecode(response.body);
+    } on FormatException {
+      throw PusherAuthException(
+        'Invalid auth response, expected JSON',
+        statusCode: response.statusCode,
+        body: response.body,
+      );
+    }
+
+    if (data is! Map) {
+      throw PusherAuthException(
+        'Invalid auth response data [$data], expected Map got ${data.runtimeType}',
+        statusCode: response.statusCode,
+        body: response.body,
+      );
+    }
+    if (!data.containsKey('auth')) {
+      throw PusherAuthException(
+        'Invalid auth response data [$data], auth key is missing',
+        statusCode: response.statusCode,
+        body: response.body,
+      );
+    }
+    return Map<String, dynamic>.from(data);
   }
 
-  int _subscriptionCount = 0;
-
-  /// The number of subscriptions to the channel.
+  /// Validates the authorization data before subscribing.
   ///
-  /// This property returns the count of current subscriptions
-  /// to the private channel, which can be useful for managing
-  /// and displaying the channel's state.
-  int get subscriptionCount => _subscriptionCount;
+  /// Throw to abort the subscription.
+  @protected
+  void validateAuthData(AuthData data) {}
 
-  void _onSubscriptionCount(dynamic data) {
-    options.log("SUBSCRIPTION_COUNT", channel: name, data: data);
-
-    _subscriptionCount = data["subscription_count"];
+  @override
+  void resetSubscription() {
+    super.resetSubscription();
+    // Invalidate any authorization still in flight.
+    _subscribeAttempt++;
   }
 
-  /// Binds a listener function to the subscription count event.
+  /// Sends a client event to the channel.
   ///
-  /// The [listener] function will be called whenever the subscription
-  /// count changes, allowing for real-time updates on the number of
-  /// subscribers to the channel.
-  void onSubscriptionCount(Function listener) =>
-      bind("pusher:subscription_count", listener);
-
-  /// Sends an event to the channel.
-  ///
-  /// The [event] parameter specifies the name of the event to trigger.
-  /// If the event name does not start with "client-", it will be prefixed
-  /// with "client-" to indicate that it is a client event. The optional
-  /// [data] parameter contains the data to be sent with the event.
-  void trigger(String event, [data]) {
+  /// If the event name does not start with `client-`, it is prefixed with it.
+  /// The channel must be subscribed and client events must be enabled on the
+  /// server. Returns `true` if the event was sent.
+  bool trigger(String event, [dynamic data]) {
     if (!subscribed) {
-      String errorMessage = "Unable to trigger event [$event] because channel [$name] is not yet subscribed";
-      options.log("TRIGGER_ERROR", message: errorMessage, type: DebugType.error);
+      final errorMessage =
+          'Unable to trigger event [$event] because channel [$name] is not yet subscribed';
+      options.log(
+        'TRIGGER_ERROR',
+        channel: name,
+        message: errorMessage,
+        type: DebugType.error,
+      );
 
-      handleEvent("pusher:error", errorMessage);
-      return;
+      handleEvent('pusher:error', errorMessage);
+      return false;
     }
-    options.log("TRIGGER", channel: name, event: event, data: data);
 
-    if (!event.startsWith("client-")) {
-      event = "client-$event";
+    if (!event.startsWith(ChannelPrefixes.client)) {
+      event = '${ChannelPrefixes.client}$event';
     }
 
-    client.sendEvent(event, data, name);
+    options.log('TRIGGER', channel: name, event: event, data: data);
+
+    return client.sendEvent(event, data, name);
   }
 }
